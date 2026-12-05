@@ -101,6 +101,40 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 40px;color:var(--muted);fon
 .fx .note2{grid-column:1 / -1;font-size:13px;color:var(--muted)}
 mjx-container{color:var(--ink)}
 h3 mjx-container{font-size:95%}
+.sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px 22px}
+.sl{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--head)}
+.sl .top{display:flex;justify-content:space-between;gap:8px;font-size:13.5px}
+.sl .top b{font-weight:700}.sl .top .num{font-family:var(--mono);font-size:12.5px;color:var(--muted)}
+.sl input[type=range]{width:100%;accent-color:var(--acc)}
+.races{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:16px}
+.race{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--card)}
+.race h4{margin:0 0 2px;font-size:14px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.race h4 small{font-weight:500;color:var(--muted);font-size:12px}
+.race .win{font-size:12.5px;color:var(--muted);margin-bottom:8px;min-height:18px}
+.race .win b{color:var(--acc)}
+.race.flash{animation:flash 900ms ease-out}
+@keyframes flash{0%{box-shadow:0 0 0 0 var(--acc)}30%{box-shadow:0 0 0 4px var(--acc-soft);border-color:var(--acc)}100%{box-shadow:0 0 0 0 transparent}}
+.rrows{position:relative}
+.rrow{position:absolute;left:0;right:0;height:28px;display:grid;grid-template-columns:22px 128px 1fr 58px;gap:8px;align-items:center;font-size:12.5px;transition:top 600ms cubic-bezier(.2,.8,.2,1)}
+.rrow .rk{font-weight:800;color:var(--muted)}
+.rrow .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rrow .tr{height:14px;background:var(--head);border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.rrow .fl{height:100%;background:var(--acc);opacity:.35;transition:width 600ms cubic-bezier(.2,.8,.2,1)}
+.rrow.top .fl{opacity:1}.rrow.top .nm{font-weight:700}
+.rrow .vv{font-family:var(--mono);font-size:11.5px;text-align:right}
+.rrow.out{opacity:.45}
+.torn{display:flex;flex-direction:column;gap:8px}
+.trow{display:grid;grid-template-columns:200px 1fr 1fr;gap:0;align-items:center;font-size:13px}
+.trow .tl{padding-right:12px}.trow .tl b{font-weight:700}
+.tside{height:26px;display:flex;align-items:center;position:relative}
+.tside.l{justify-content:flex-end;border-right:2px solid var(--ink)}
+.tbar{height:20px;border-radius:4px;transition:width 500ms cubic-bezier(.2,.8,.2,1)}
+.tside.l .tbar{background:var(--warn);opacity:.85}.tside.r .tbar{background:var(--acc);opacity:.85}
+.tbar.none{background:repeating-linear-gradient(45deg,var(--line),var(--line) 6px,transparent 6px,transparent 12px)!important;opacity:1}
+.tlab{font-size:11.5px;font-family:var(--mono);padding:0 6px;white-space:nowrap}
+.taxis{display:grid;grid-template-columns:200px 1fr 1fr;font-size:11.5px;color:var(--muted);font-family:var(--mono)}
+.taxis span:nth-child(2){text-align:left}.taxis span:nth-child(3){text-align:right}
+.heat td.hc{font-family:var(--mono);font-size:13px;text-align:center;font-weight:600}
 </style>
 <script>
 window.MathJax={tex:{inlineMath:[['\\(','\\)']],displayMath:[['\\[','\\]']]},svg:{fontCache:'global'},
@@ -280,11 +314,11 @@ function idss(A){
 }
 
 /* ================= TABS ================= */
-const TABS=[['case','1 · Case Study'],['saw','2 · SAW'],['wp','3 · WP'],['topsis','4 · TOPSIS'],['ahp','5 · AHP'],['pm','6 · Profile Matching'],['idss','7 · IDSS']];
+const TABS=[['case','1 · Case Study'],['saw','2 · SAW'],['wp','3 · WP'],['topsis','4 · TOPSIS'],['ahp','5 · AHP'],['pm','6 · Profile Matching'],['idss','7 · IDSS'],['lab','8 · Live Lab ✨']];
 let cur='case';
 function go(t){cur=TABS.some(x=>x[0]===t)?t:'case';render();}
 function renderTabs(){document.getElementById('tabs').innerHTML=TABS.map(([k,l])=>`<a href="#${k}" class="${k===cur?'on':''}">${l}</a>`).join('')}
-function render(){renderTabs();const A=computeAll();document.getElementById('view').innerHTML=VIEWS[cur](A);typesetMath();}
+function render(){renderTabs();const A=computeAll();document.getElementById('view').innerHTML=VIEWS[cur](A);typesetMath();if(cur==='lab')initLab();}
 window.addEventListener('hashchange',()=>go(location.hash.slice(1)));
 
 function dataCard(){
@@ -563,6 +597,82 @@ function whyCard(A){
     </tbody></table></div>`;
 }
 
+/* ================= LIVE LAB ================= */
+const RACE_KEYS=[['saw','SAW','moves'],['wp','WP','moves'],['topsis','TOPSIS','moves'],['ahp','AHP','own pairwise weights'],['pm','Profile Matching','target profile, no weights'],['borda','IDSS consensus','Borda points']];
+const ROW_H=32;let lastWin={};
+VIEWS.lab=function(A){
+  const C=S.crit;
+  return `<div class="card"><h2>Live Lab ✨</h2>
+  <p class="sub">Drag the weight sliders and watch every method re-rank in real time. Modules overtake each other, the winner's panel pulses when it changes, and the sensitivity and correlation charts below update with you.</p>
+  ${S.useAHP?`<div class="warnbox" style="margin:0 0 12px">SAW, WP and TOPSIS are using the <b>AHP weights</b> right now, so these sliders won't move them. <button data-src="0" style="margin-left:8px">Use manual weights</button></div>`:''}
+  <div class="sliders">${C.map((c,j)=>`<div class="sl"><div class="top"><span><b>${c.code}</b> ${esc(c.name)}</span><span class="num" id="slv${j}">${c.w} · ${f(manualW()[j]*100,1)}%</span></div>
+    <input type="range" min="0" max="60" step="1" value="${c.w}" data-slw="${j}" aria-label="Weight of ${esc(c.name)}"></div>`).join('')}</div>
+  <div class="row" style="margin-top:12px"><button data-act="w-default">Default weights</button><button data-act="w-equal">Equal weights</button><button data-act="w-impact">Impact only</button><button data-act="w-bugs">Bugs only</button><small class="mut">Presets are a quick way to show how much the definition of “priority” matters.</small></div></div>
+  <div class="card"><h3>Live rankings</h3><p class="sub">AHP and Profile Matching don't use these weights, so they stay put. That contrast is part of the story.</p>
+  <div class="races">${RACE_KEYS.map(([k,l,note])=>`<div class="race" id="race-${k}"><h4>${l}<small>${note==='moves'?'uses these weights':note}</small></h4><div class="win" id="win-${k}"></div><div class="rrows" id="rows-${k}" style="height:${S.alts.length*ROW_H}px"></div></div>`).join('')}</div></div>
+  <div class="card"><h3>Tornado chart: which weight can flip the IDSS winner?</h3>
+  <p class="sub">For each criterion, its weight is lowered (left) or raised (right) in 5% steps, up to −100% / +200%, while the others stay fixed and everything is re-normalized. SAW, WP and TOPSIS are recalculated and the Borda consensus is re-run. A bar shows how far you have to move that weight before the #1 module changes, so <b>shorter bar = more sensitive</b>. Hatched means no flip within the range.</p>
+  <div id="tornado"></div></div>
+  <div class="card"><h3>How similar are the methods? (Spearman rank correlation)</h3>
+  <p class="sub">${im(T`\rho = 1-\dfrac{6\sum d_i^2}{n(n^2-1)}`)}, where ${im(T`d_i`)} is the difference in a module's rank between two methods. ${im(T`\rho=1`)} means identical rankings, 0 means unrelated, negative means opposite.</p>
+  <div id="corr"></div></div>`;
+};
+function initLab(){lastWin={};
+  RACE_KEYS.forEach(([k])=>{const box=document.getElementById('rows-'+k);if(!box)return;
+    box.innerHTML=S.alts.map((a,i)=>`<div class="rrow" data-mi="${i}" style="top:${i*ROW_H}px"><span class="rk"></span><span class="nm"></span><div class="tr"><div class="fl" style="width:0%"></div></div><span class="vv"></span></div>`).join('')});
+  updateLab(true);}
+function bordaWinner(A2,E){const m=E.length;const pts={};E.forEach(i=>pts[i]=0);
+  METHODS.forEach(([k])=>{const V=A2[k].V;[...E].sort((a,b)=>V[b]-V[a]).forEach((i,p)=>pts[i]+=m-p)});
+  return [...E].sort((a,b)=>pts[b]-pts[a]||A2.saw.V[b]-A2.saw.V[a])[0];}
+function tornadoData(A){const I=idss(A);if(I.win===undefined)return null;const E=I.E;const res=[];
+  S.crit.forEach((c,j)=>{const out={j,down:null,up:null,downTo:null,upTo:null,zero:A.w[j]===0};
+    const scan=(dir,maxS)=>{for(let s=5;s<=maxS;s+=5){const d=dir*s/100;const w2=A.w.map((w,q)=>q===j?Math.max(0,w*(1+d)):w);const sm=sum(w2);if(sm<=0)continue;const wn=w2.map(w=>w/sm);
+      const A2={...A,saw:saw(A.x,wn,A.t),wp:wp(A.x,wn,A.t),topsis:topsis(A.x,wn,A.t)};const wi=bordaWinner(A2,E);if(wi!==I.win)return[s,wi]}return[null,null]};
+    if(!out.zero){[out.down,out.downTo]=scan(-1,100);[out.up,out.upTo]=scan(1,200)}
+    res.push(out)});
+  res.sort((a,b)=>Math.min(a.down??999,a.up??999)-Math.min(b.down??999,b.up??999));
+  return{win:I.win,rows:res};}
+function spearman(Va,Vb){const ra=ranks(Va),rb=ranks(Vb),n=ra.length;if(n<2)return 1;const d2=sum(ra.map((r,i)=>(r-rb[i])**2));return 1-6*d2/(n*(n*n-1));}
+function heatColor(v){const a=Math.max(0,Math.min(1,(v+1)/2));const h=a>=.5?170:28;const k=Math.abs(a-.5)*2;return `hsla(${h},70%,${48}%,${(0.08+0.55*k).toFixed(2)})`;}
+function updateLab(first){
+  const A=computeAll(),I=idss(A),n=names();
+  // slider labels
+  const mw=manualW();S.crit.forEach((c,j)=>{const e=document.getElementById('slv'+j);if(e)e.textContent=`${c.w} · ${f(mw[j]*100,1)}%`});
+  RACE_KEYS.forEach(([k])=>{const box=document.getElementById('rows-'+k);if(!box)return;
+    let V,fmt,ok;
+    if(k==='borda'){V=A.x.map((_,i)=>I.ev[i].ok?I.pts[i]:-1);fmt=(v,i)=>I.ev[i].ok?String(v):'rule';ok=i=>I.ev[i].ok}
+    else{V=A[k].V;fmt=v=>f(v,k==='pm'?2:3);ok=()=>true}
+    const order=V.map((_,i)=>i).sort((a,b)=>(ok(b)-ok(a))||V[b]-V[a]);const mx=Math.max(...V.filter((_,i)=>ok(i)),EPS);
+    order.forEach((i,p)=>{const row=box.querySelector(`[data-mi="${i}"]`);if(!row)return;row.style.top=(p*ROW_H)+'px';
+      row.classList.toggle('top',p===0&&ok(i));row.classList.toggle('out',!ok(i));
+      row.querySelector('.rk').textContent=ok(i)?'#'+(p+1):'–';row.querySelector('.nm').textContent=n[i];row.querySelector('.nm').title=n[i];
+      row.querySelector('.fl').style.width=(ok(i)?Math.max(0,V[i]/mx*100):0)+'%';row.querySelector('.vv').textContent=fmt(V[i],i)});
+    const w=order[0];const wEl=document.getElementById('win-'+k);if(wEl)wEl.innerHTML=ok(w)?`#1 <b>${esc(n[w])}</b>`:'';
+    if(!first&&lastWin[k]!==undefined&&lastWin[k]!==w){const pnl=document.getElementById('race-'+k);pnl.classList.remove('flash');void pnl.offsetWidth;pnl.classList.add('flash')}
+    lastWin[k]=w});
+  // tornado
+  const T=tornadoData(A),tb=document.getElementById('tornado');
+  if(tb){if(!T){tb.innerHTML='<div class="warnbox">No module is ranked, so there is no winner to test.</div>'}else{
+    const maxL=100,maxR=200;
+    tb.innerHTML=`<p class="sub" style="margin:0 0 10px">Current IDSS winner: <b>${esc(n[T.win])}</b></p><div class="torn">
+    <div class="taxis"><span></span><span>← lower weight (−100%)</span><span>raise weight (+200%) →</span></div>
+    ${T.rows.map(r=>{const c=S.crit[r.j];
+      const L=r.zero?`<span class="tlab">weight is 0</span>`:r.down!=null?`<span class="tlab">−${r.down}% → ${esc(n[r.downTo])}</span><div class="tbar" style="width:${r.down/maxL*100}%"></div>`:`<span class="tlab">stable</span><div class="tbar none" style="width:100%"></div>`;
+      const R=r.zero?'':r.up!=null?`<div class="tbar" style="width:${r.up/maxR*100}%"></div><span class="tlab">+${r.up}% → ${esc(n[r.upTo])}</span>`:`<div class="tbar none" style="width:100%"></div><span class="tlab">stable</span>`;
+      return `<div class="trow"><div class="tl"><b>${c.code}</b> ${esc(c.name)}</div><div class="tside l">${L}</div><div class="tside r">${R}</div></div>`}).join('')}</div>
+    ${(()=>{const s=T.rows.find(r=>r.down!=null||r.up!=null);if(!s)return `<p class="sub" style="margin:12px 0 0">No single weight change in this range flips the winner: the recommendation is robust.</p>`;
+      const useUp=s.up!=null&&(s.down==null||s.up<=s.down);return `<p class="sub" style="margin:12px 0 0">Most sensitive: <b>${esc(S.crit[s.j].name)}</b>. ${useUp?`Raising it by ${s.up}%`:`Lowering it by ${s.down}%`} hands #1 to <b>${esc(n[useUp?s.upTo:s.downTo])}</b>.</p>`})()}`}}
+  // correlation
+  const cb=document.getElementById('corr');
+  if(cb){const M=METHODS;const R=M.map(([a])=>M.map(([b])=>spearman(A[a].V,A[b].V)));
+    let best=null,worst=null;M.forEach((_,i)=>M.forEach((_,j)=>{if(j<=i)return;const v=R[i][j];if(!best||v>best.v)best={i,j,v};if(!worst||v<worst.v)worst={i,j,v}}));
+    cb.innerHTML=`<div class="tw"><table class="heat"><thead><tr><th class="l"></th>${M.map(([,l])=>`<th style="text-align:center">${l}</th>`).join('')}</tr></thead><tbody>
+    ${M.map(([,l],i)=>`<tr><td><b>${l}</b></td>${M.map((_,j)=>`<td class="hc" style="background:${heatColor(R[i][j])}">${f(R[i][j],2)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <p class="sub" style="margin:12px 0 0">Most similar: <b>${M[best.i][1]}</b> and <b>${M[best.j][1]}</b> (ρ = ${f(best.v,2)}). Most different: <b>${M[worst.i][1]}</b> and <b>${M[worst.j][1]}</b> (ρ = ${f(worst.v,2)})${worst.v<0.5?', so they really answer different questions':''}.</p>`}
+  if(first)typesetMath();
+}
+let labRAF=0;function scheduleLab(){if(labRAF)return;labRAF=requestAnimationFrame(()=>{labRAF=0;updateLab(false)})}
+
 function quick(A){
   const n=names();
   return '<div class="mini">'+[...METHODS.map(([k,l])=>[k,l,A[k].V])].map(([k,l,V])=>{const i=V.indexOf(Math.max(...V));return `<a href="#${k}"><div class="m">${l}</div><div class="w">${esc(n[i]??'-')}</div><div class="sc">score ${f(V[i],k==='pm'?3:4)}</div></a>`}).join('')+
@@ -580,6 +690,7 @@ view.addEventListener('input',e=>{const d=e.target.dataset;
   else if(d.aname!==undefined){S.alts[+d.aname].name=e.target.value;softRefresh()}
   else if(d.cname!==undefined){S.crit[+d.cname].name=e.target.value}
   else if(d.cw!==undefined){S.crit[+d.cw].w=+e.target.value||0;softRefresh()}
+  else if(d.slw!==undefined){S.crit[+d.slw].w=+e.target.value||0;scheduleLab()}
   else if(d.cunit!==undefined){S.crit[+d.cunit].unit=e.target.value}
 });
 view.addEventListener('change',e=>{const d=e.target.dataset;let re=true;
@@ -601,6 +712,8 @@ view.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)retur
   else if(d.del!==undefined){if(S.alts.length<=2)return;S.alts.splice(+d.del,1);render()}
   else if(d.act==='add'){S.alts.push({name:'Module '+(S.alts.length+1),v:S.crit.map((c,j)=>[5,8,2,60,8][j]??5)});render()}
   else if(d.act==='addcrit'){addCrit();render()}
+  else if(d.act&&d.act.startsWith('w-')){const D=defaults().crit;S.crit.forEach((c,j)=>{c.w=d.act==='w-default'?(D[j]?D[j].w:10):d.act==='w-equal'?20:d.act==='w-impact'?(j===0?60:0):(j===2?60:0)});
+    document.querySelectorAll('input[data-slw]').forEach(el=>{el.value=S.crit[+el.dataset.slw].w});updateLab(false)}
   else if(d.delcrit!==undefined){delCrit(+d.delcrit);render()}
   else if(d.act==='reset'){S=defaults();render()}
 });
