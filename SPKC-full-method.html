@@ -187,7 +187,7 @@ const f=(x,d=4)=>Number.isFinite(x)?(+x).toFixed(d):'–';
 const sd=(a,b)=>Math.abs(b)<EPS?0:a/b;
 const sum=a=>a.reduce((s,x)=>s+x,0);
 const avg=a=>a.length?sum(a)/a.length:0;
-const code=i=>'A'+(i+1);
+const code=i=>(S.alts[i]&&S.alts[i].code)||'A'+(i+1);
 function ranks(V){const idx=V.map((_,i)=>i).sort((a,b)=>V[b]-V[a]);const r=[];idx.forEach((i,p)=>r[i]=p+1);return r}
 function table(head,rows,o={}){
   let h='<div class="tw"><table><thead><tr>'+head.map((x,i)=>`<th class="${i===0||(o.left||[]).includes(i)?'l':''}">${x}</th>`).join('')+'</tr></thead><tbody>';
@@ -219,7 +219,15 @@ const names=()=>S.alts.map(a=>a.name||'(unnamed)');
 const X=()=>S.alts.map(a=>a.v.map(v=>Number.isFinite(+v)?+v:0));
 const types=()=>S.crit.map(c=>c.type);
 const critHead=()=>S.crit.map(c=>`${c.code}<br><small class="mut">${esc(c.name)}</small>`);
-function manualW(){const t=sum(S.crit.map(c=>Math.max(0,+c.w||0)));return S.crit.map(c=>t?Math.max(0,+c.w||0)/t:1/S.crit.length)}
+function manualW(){const wv=c=>c.on===false?0:Math.max(0,+c.w||0);const t=sum(S.crit.map(wv));const na=S.crit.filter(c=>c.on!==false).length||1;return S.crit.map(c=>c.on===false?0:(t?wv(c)/t:1/na))}
+/* ---- include / exclude: project the full state onto the checked criteria and modules ---- */
+let FULL=null,lastProj=null;
+function project(){const F=S;const cm=F.crit.map((c,j)=>j).filter(j=>F.crit[j].on!==false);const am=F.alts.map((a,i)=>i).filter(i=>F.alts[i].on!==false);
+  return{crit:cm.map(j=>F.crit[j]),alts:am.map(i=>({name:F.alts[i].name,v:cm.map(j=>F.alts[i].v[j]),src:F.alts[i],code:'A'+(i+1)})),useAHP:F.useAHP,
+    ahp:cm.map(a=>cm.map(b=>F.ahp[a][b])),pm:{target:cm.map(j=>F.pm.target[j]),cf:cm.map(j=>F.pm.cf[j]),cfPct:F.pm.cfPct},rules:F.rules,cmap:cm,amap:am}}
+function inProj(fn){if(FULL)return fn();FULL=S;S=project();lastProj=S;try{return fn()}finally{S=FULL;FULL=null}}
+const fullCrit=()=>(FULL||S).crit;
+const rawRow=i=>(S.alts[i].src||S.alts[i]).v;
 function usedW(){return S.useAHP?ahpCrit(S.ahp).w:manualW()}
 
 /* ================= METHODS ================= */
@@ -280,8 +288,8 @@ function computeAll(){
 
 /* ================= IDSS ================= */
 function evalRules(x){
-  const R=S.rules,C=S.crit;
-  return x.map(r=>{
+  const R=S.rules,C=fullCrit();
+  return x.map((_,i)=>{const r=rawRow(i);
     const notes=[];let ok=true,must=false;
     if(R.critical.on&&r[0]>=R.critical.val){must=true;notes.push({k:'ok',t:`${C[0].name} ${r[0]} ≥ ${R.critical.val} → mandatory`})}
     if(R.stable.on&&!must&&r[1]<R.stable.val&&r[2]<=1){ok=false;notes.push({k:'bad',t:`rarely changes (${r[1]} commits) &amp; bugs ≤ 1 → smoke test only`})}
@@ -300,10 +308,10 @@ function idss(A){
   // build regression suite (greedy knapsack: mandatory first, then Borda order)
   const budget=S.rules.budget.on?S.rules.budget.val:Infinity;
   const order=[...final.filter(i=>ev[i].must),...final.filter(i=>!ev[i].must)];
-  let cum=0;const suite=order.map(i=>{const t=A.x[i][4];let inS;const before=budget-cum;
+  let cum=0;const suite=order.map(i=>{const t=rawRow(i)[4];let inS;const before=budget-cum;
     if(ev[i].must){inS=true;cum+=t}else if(cum+t<=budget){inS=true;cum+=t}else inS=false;
     return{i,t,inS,cum:inS?cum:null,must:ev[i].must,before,after:budget-cum}});
-  const mustTime=sum(order.filter(i=>ev[i].must).map(i=>A.x[i][4]));
+  const mustTime=sum(order.filter(i=>ev[i].must).map(i=>rawRow(i)[4]));
   // sensitivity
   const deltas=[-0.3,-0.15,0.15,0.3];let same=0,tot=0;const perC=[];
   S.crit.forEach((c,j)=>{let sj=0,tj=0;const flips=new Set();
@@ -318,7 +326,7 @@ const TABS=[['case','1 · Case Study'],['saw','2 · SAW'],['wp','3 · WP'],['top
 let cur='case';
 function go(t){cur=TABS.some(x=>x[0]===t)?t:'case';render();}
 function renderTabs(){document.getElementById('tabs').innerHTML=TABS.map(([k,l])=>`<a href="#${k}" class="${k===cur?'on':''}">${l}</a>`).join('')}
-function render(){renderTabs();const A=computeAll();document.getElementById('view').innerHTML=VIEWS[cur](A);typesetMath();if(cur==='lab')initLab();}
+function render(){renderTabs();const html=cur==='case'?VIEWS.case():inProj(()=>VIEWS[cur](computeAll()));document.getElementById('view').innerHTML=html;typesetMath();if(cur==='lab')inProj(initLab);}
 window.addEventListener('hashchange',()=>go(location.hash.slice(1)));
 
 function dataCard(){
@@ -342,22 +350,22 @@ case(A){
   </div>
   <div class="card">
     <h3>Decision matrix (module data)</h3>
-    <p class="sub">This is the data every method uses. Click any number to change it and every tab recalculates instantly. The values shown when the page opens are the default data, chosen so that different methods pick different winners. Values must be &gt; 0 for WP and cost criteria to work.</p>
-    <div class="tw"><table><thead><tr><th class="l">Code</th><th class="l">Name</th>${S.crit.map((c,j)=>`<th>${c.code} · ${esc(c.name)}<br><span class="pill ${c.type==='benefit'?'p-b':'p-c'}">${c.type}</span> <small class="mut">${esc(c.unit)}</small></th>`).join('')}<th></th></tr></thead><tbody>
-    ${S.alts.map((a,i)=>`<tr><td><b>${code(i)}</b></td><td class="l"><input type="text" data-aname="${i}" value="${esc(a.name)}"></td>${a.v.map((v,j)=>`<td><input type="number" step="any" data-av="${i},${j}" value="${v}"></td>`).join('')}<td><button class="x" data-del="${i}" title="Delete">✕</button></td></tr>`).join('')}
+    <p class="sub">This is the data every method uses. Click any number to change it and every tab recalculates instantly. <b>Untick a module or a criterion to leave it out</b> of every method; its data stays here so you can tick it back. The values shown when the page opens are the default data, chosen so that different methods pick different winners. Values must be &gt; 0 for WP and cost criteria to work.</p>
+    <div class="tw"><table><thead><tr><th class="l">Use</th><th class="l">Code</th><th class="l">Name</th>${S.crit.map((c,j)=>`<th style="${c.on===false?'opacity:.4':''}">${c.code} · ${esc(c.name)}<br><span class="pill ${c.type==='benefit'?'p-b':'p-c'}">${c.type}</span> <small class="mut">${esc(c.unit)}</small></th>`).join('')}<th></th></tr></thead><tbody>
+    ${S.alts.map((a,i)=>`<tr class="${a.on===false?'dim':''}"><td><input type="checkbox" data-aon="${i}" ${a.on!==false?'checked':''} aria-label="Use ${esc(a.name)}"></td><td><b>${code(i)}</b></td><td class="l"><input type="text" data-aname="${i}" value="${esc(a.name)}"></td>${a.v.map((v,j)=>`<td style="${S.crit[j].on===false?'opacity:.4':''}"><input type="number" step="any" data-av="${i},${j}" value="${v}"></td>`).join('')}<td><button class="x" data-del="${i}" title="Delete">✕</button></td></tr>`).join('')}
     </tbody></table></div>
-    <div class="row" style="margin-top:14px"><button class="pri" data-act="add">+ Add module</button><button data-act="reset">Restore default data</button></div>
+    <div class="row" style="margin-top:14px"><button class="pri" data-act="add">+ Add module</button><button data-act="reset">Restore default data</button><small class="mut">${S.alts.filter(a=>a.on!==false).length} of ${S.alts.length} modules and ${S.crit.filter(c=>c.on!==false).length} of ${S.crit.length} criteria in use (at least 2 of each).</small></div>
     <div id="valwarn">${valWarn()}</div>
   </div>
   <div class="grid2">
     <div class="card">
       <h3>Criteria &amp; weights</h3>
-      <div class="tw"><table><thead><tr><th class="l">Code</th><th class="l">Criterion &amp; unit</th><th class="l">Type</th><th>Weight</th><th>Normalized</th><th></th></tr></thead><tbody>
-      ${S.crit.map((c,j)=>`<tr><td><b>${c.code}</b>${j>=BASE_CRIT?' <span class="pill p-b">new</span>':''}</td><td class="l"><input type="text" data-cname="${j}" value="${esc(c.name)}"><br><input type="text" data-cunit="${j}" value="${esc(c.unit)}" style="width:150px;margin-top:4px;font-size:12px;padding:3px 6px"></td>
+      <div class="tw"><table><thead><tr><th class="l">Use</th><th class="l">Code</th><th class="l">Criterion &amp; unit</th><th class="l">Type</th><th>Weight</th><th>Normalized</th><th></th></tr></thead><tbody>
+      ${S.crit.map((c,j)=>`<tr class="${c.on===false?'dim':''}"><td><input type="checkbox" data-con="${j}" ${c.on!==false?'checked':''} aria-label="Use ${esc(c.name)}"></td><td><b>${c.code}</b>${j>=BASE_CRIT?' <span class="pill p-b">new</span>':''}</td><td class="l"><input type="text" data-cname="${j}" value="${esc(c.name)}"><br><input type="text" data-cunit="${j}" value="${esc(c.unit)}" style="width:150px;margin-top:4px;font-size:12px;padding:3px 6px"></td>
         <td class="l"><select data-ctype="${j}"><option value="benefit" ${c.type==='benefit'?'selected':''}>benefit</option><option value="cost" ${c.type==='cost'?'selected':''}>cost</option></select></td>
-        <td><input type="number" min="0" step="1" data-cw="${j}" value="${c.w}"></td><td class="num" id="wn${j}">${f(manualW()[j],3)}</td><td>${j>=BASE_CRIT?`<button class="x" data-delcrit="${j}" title="Delete criterion">✕</button>`:'<small class="mut" title="Used by the IDSS rules">locked</small>'}</td></tr>`).join('')}
+        <td><input type="number" min="0" step="1" data-cw="${j}" value="${c.w}"></td><td class="num" id="wn${j}">${f(manualW()[j],3)}</td><td>${j>=BASE_CRIT?`<button class="x" data-delcrit="${j}" title="Delete criterion">✕</button>`:'<small class="mut" title="C1–C5 cannot be deleted because the IDSS rules read them; you can still untick them">locked</small>'}</td></tr>`).join('')}
       </tbody></table></div>
-      <div class="row" style="margin-top:12px"><button class="pri" data-act="addcrit" ${S.crit.length>=MAX_CRIT?'disabled':''}>+ Add criterion</button><small class="mut">${S.crit.length}/${MAX_CRIT} criteria. C1–C5 are locked because the IDSS rules use them. A new criterion gets weight 10, value 5 for every module, and “equally important” (1) in the AHP matrix — edit them freely.</small></div>
+      <div class="row" style="margin-top:12px"><button class="pri" data-act="addcrit" ${S.crit.length>=MAX_CRIT?'disabled':''}>+ Add criterion</button><small class="mut">${S.crit.length}/${MAX_CRIT} criteria. C1–C5 can be unticked but not deleted: the IDSS rules and the suite time always read their raw data. A new criterion gets weight 10, value 5 for every module, and “equally important” (1) in the AHP matrix — edit them freely.</small></div>
       <div class="row" style="margin-top:14px"><span style="font-weight:600;font-size:14px">Weight source for SAW/WP/TOPSIS:</span>
         <div class="seg"><button data-src="0" class="${!S.useAHP?'on':''}">Manual</button><button data-src="1" class="${S.useAHP?'on':''}">AHP result</button></div></div>
       <p class="sub" style="margin:8px 0 0">AHP always uses the weights from its pairwise comparison matrix in the AHP tab. Profile Matching uses a target profile instead of weights.</p>
@@ -365,11 +373,11 @@ case(A){
     <div class="card">
       <h3>Quick results by method</h3>
       <p class="sub">The #1 module for each method, updated as you edit the data.</p>
-      <div id="quick">${quick(A)}</div>
+      <div id="quick">${inProj(()=>quick(computeAll()))}</div>
     </div>
   </div>
 
-  <div class="card" id="whybox">${whyCard(A)}</div>
+  <div class="card" id="whybox">${inProj(()=>whyCard(computeAll()))}</div>
 `;
 },
 /* ---------- SAW ---------- */
@@ -484,7 +492,7 @@ pm(A){const r=A.pm,n=names(),C=S.crit;
   <div style="margin-top:16px">${bars(r.V,n,3)}</div></div>`;
 },
 /* ---------- IDSS ---------- */
-idss(A){const I=idss(A),n=names(),C=S.crit,R=S.rules;
+idss(A){const I=idss(A),n=names(),C=fullCrit(),R=S.rules;
   const ruleRow=(key,txt)=>`<div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)"><label class="chk"><input type="checkbox" data-ron="${key}" ${R[key].on?'checked':''}></label><span style="flex:1;min-width:240px">${txt}</span></div>`;
   const inS=I.suite.filter(x=>x.inS),outS=I.suite.filter(x=>!x.inS);
   const excl=S.alts.map((_,i)=>i).filter(i=>!I.ev[i].ok);
@@ -671,7 +679,7 @@ function updateLab(first){
     <p class="sub" style="margin:12px 0 0">Most similar: <b>${M[best.i][1]}</b> and <b>${M[best.j][1]}</b> (ρ = ${f(best.v,2)}). Most different: <b>${M[worst.i][1]}</b> and <b>${M[worst.j][1]}</b> (ρ = ${f(worst.v,2)})${worst.v<0.5?', so they really answer different questions':''}.</p>`}
   if(first)typesetMath();
 }
-let labRAF=0;function scheduleLab(){if(labRAF)return;labRAF=requestAnimationFrame(()=>{labRAF=0;updateLab(false)})}
+let labRAF=0;function scheduleLab(){if(labRAF)return;labRAF=requestAnimationFrame(()=>{labRAF=0;inProj(()=>updateLab(false))})}
 
 function quick(A){
   const n=names();
@@ -681,26 +689,30 @@ function quick(A){
 function valWarn(){const bad=[];S.alts.forEach((a,i)=>a.v.forEach((v,j)=>{if(!(+v>0))bad.push(`${code(i)}-${S.crit[j].code}`)}));
   return bad.length?`<div class="warnbox">Values ≤ 0 or empty at: ${bad.join(', ')}. WP and cost criteria will use a value close to 0, so results may look odd.</div>`:''}
 
-function softRefresh(){const A=computeAll();const q=document.getElementById('quick');if(q)q.innerHTML=quick(A);const wb=document.getElementById('whybox');if(wb)wb.innerHTML=whyCard(A);const w=manualW();w.forEach((x,j)=>{const e=document.getElementById('wn'+j);if(e)e.textContent=f(x,3)});const vw=document.getElementById('valwarn');if(vw)vw.innerHTML=valWarn();}
+function softRefresh(){const q=document.getElementById('quick');if(q)q.innerHTML=inProj(()=>quick(computeAll()));const wb=document.getElementById('whybox');if(wb)wb.innerHTML=inProj(()=>whyCard(computeAll()));const w=manualW();w.forEach((x,j)=>{const e=document.getElementById('wn'+j);if(e)e.textContent=f(x,3)});const vw=document.getElementById('valwarn');if(vw)vw.innerHTML=valWarn();}
 
 /* ================= EVENTS ================= */
 const view=document.getElementById('view');
+const pj=j=>(cur!=='case'&&lastProj)?lastProj.cmap[j]:j;
+function alert2(msg){let t=document.getElementById('toast');if(!t){t=document.createElement('div');t.id='toast';t.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--card);padding:10px 16px;border-radius:10px;font-size:14px;z-index:50;transition:opacity .3s';document.body.appendChild(t)}t.textContent=msg;t.style.opacity=1;clearTimeout(t._h);t._h=setTimeout(()=>t.style.opacity=0,2200)}
 view.addEventListener('input',e=>{const d=e.target.dataset;
   if(d.av){const[i,j]=d.av.split(',').map(Number);S.alts[i].v[j]=e.target.value===''?0:+e.target.value;softRefresh()}
   else if(d.aname!==undefined){S.alts[+d.aname].name=e.target.value;softRefresh()}
   else if(d.cname!==undefined){S.crit[+d.cname].name=e.target.value}
   else if(d.cw!==undefined){S.crit[+d.cw].w=+e.target.value||0;softRefresh()}
-  else if(d.slw!==undefined){S.crit[+d.slw].w=+e.target.value||0;scheduleLab()}
+  else if(d.slw!==undefined){S.crit[pj(+d.slw)].w=+e.target.value||0;scheduleLab()}
   else if(d.cunit!==undefined){S.crit[+d.cunit].unit=e.target.value}
 });
 view.addEventListener('change',e=>{const d=e.target.dataset;let re=true;
   if(d.ctype!==undefined)S.crit[+d.ctype].type=e.target.value;
-  else if(d.pw){const[i,j]=d.pw.split(',').map(Number);const v=+e.target.value;S.ahp[i][j]=v;S.ahp[j][i]=1/v}
-  else if(d.tg!==undefined)S.pm.target[+d.tg]=+e.target.value;
-  else if(d.pmt){const[j,k]=d.pmt.split(',').map(Number);const c=S.crit[j];c.pm[k]=+e.target.value||0;c.pm.sort((a,b)=>a-b)}
+  else if(d.pw){let[i,j]=d.pw.split(',').map(Number);if(lastProj){i=lastProj.cmap[i];j=lastProj.cmap[j]}const v=+e.target.value;S.ahp[i][j]=v;S.ahp[j][i]=1/v}
+  else if(d.tg!==undefined)S.pm.target[pj(+d.tg)]=+e.target.value;
+  else if(d.pmt){const[j,k]=d.pmt.split(',').map(Number);const c=S.crit[pj(j)];c.pm[k]=+e.target.value||0;c.pm.sort((a,b)=>a-b)}
   else if(d.cname!==undefined||d.cunit!==undefined){}
-  else if(d.cf!==undefined)S.pm.cf[+d.cf]=e.target.checked;
+  else if(d.cf!==undefined)S.pm.cf[pj(+d.cf)]=e.target.checked;
   else if(d.cfp!==undefined)S.pm.cfPct=Math.min(100,Math.max(0,+e.target.value||0));
+  else if(d.aon!==undefined||d.con!==undefined){const isA=d.aon!==undefined;const list=isA?S.alts:S.crit;const idx=+(isA?d.aon:d.con);
+    if(!e.target.checked&&list.filter(x=>x.on!==false).length<=2){e.target.checked=true;alert2(`Keep at least 2 ${isA?'modules':'criteria'} ticked.`);re=false}else{list[idx].on=e.target.checked}}
   else if(d.ron)S.rules[d.ron].on=e.target.checked;
   else if(d.rval)S.rules[d.rval].val=+e.target.value||0;
   else if(d.rhard!==undefined)S.rules.budget.hard=e.target.checked;
@@ -713,7 +725,7 @@ view.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)retur
   else if(d.act==='add'){S.alts.push({name:'Module '+(S.alts.length+1),v:S.crit.map((c,j)=>[5,8,2,60,8][j]??5)});render()}
   else if(d.act==='addcrit'){addCrit();render()}
   else if(d.act&&d.act.startsWith('w-')){const D=defaults().crit;S.crit.forEach((c,j)=>{c.w=d.act==='w-default'?(D[j]?D[j].w:10):d.act==='w-equal'?20:d.act==='w-impact'?(j===0?60:0):(j===2?60:0)});
-    document.querySelectorAll('input[data-slw]').forEach(el=>{el.value=S.crit[+el.dataset.slw].w});updateLab(false)}
+    inProj(()=>{document.querySelectorAll('input[data-slw]').forEach(el=>{el.value=S.crit[+el.dataset.slw].w});updateLab(false)})}
   else if(d.delcrit!==undefined){delCrit(+d.delcrit);render()}
   else if(d.act==='reset'){S=defaults();render()}
 });
