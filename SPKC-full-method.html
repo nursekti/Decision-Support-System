@@ -618,12 +618,19 @@ VIEWS.lab=function(A){
   <div class="row" style="margin-top:12px"><button data-act="w-default">Default weights</button><button data-act="w-equal">Equal weights</button><button data-act="w-impact">Impact only</button><button data-act="w-bugs">Bugs only</button><small class="mut">Presets are a quick way to show how much the definition of “priority” matters.</small></div></div>
   <div class="card"><h3>Live rankings</h3><p class="sub">AHP and Profile Matching don't use these weights, so they stay put. That contrast is part of the story.</p>
   <div class="races">${RACE_KEYS.map(([k,l,note])=>`<div class="race" id="race-${k}"><h4>${l}<small>${note==='moves'?'uses these weights':note}</small></h4><div class="win" id="win-${k}"></div><div class="rrows" id="rows-${k}" style="height:${S.alts.length*ROW_H}px"></div></div>`).join('')}</div></div>
-  <div class="card"><h3>Tornado chart: which weight can flip the IDSS winner?</h3>
-  <p class="sub">For each criterion, its weight is lowered (left) or raised (right) in 5% steps, up to −100% / +200%, while the others stay fixed and everything is re-normalized. SAW, WP and TOPSIS are recalculated and the Borda consensus is re-run. A bar shows how far you have to move that weight before the #1 module changes, so <b>shorter bar = more sensitive</b>. Hatched means no flip within the range.</p>
-  <div id="tornado"></div></div>
-  <div class="card"><h3>How similar are the methods? (Spearman rank correlation)</h3>
-  <p class="sub">${im(T`\rho = 1-\dfrac{6\sum d_i^2}{n(n^2-1)}`)}, where ${im(T`d_i`)} is the difference in a module's rank between two methods. ${im(T`\rho=1`)} means identical rankings, 0 means unrelated, negative means opposite.</p>
-  <div id="corr"></div></div>`;
+  <div class="card"><h3>⏱ CI time simulator: “we only have N minutes, what do we test?”</h3>
+  <p class="sub">Drag the time limit. The IDSS fills the suite again in real time: mandatory modules first, then the Borda order, skipping anything that no longer fits. This is the same limit as in the IDSS tab.</p>
+  <div class="row" style="gap:16px;align-items:center"><input type="range" min="0" max="120" step="1" value="${S.rules.budget.val}" data-bud style="flex:1;min-width:260px;accent-color:var(--acc)" aria-label="CI time limit in minutes">
+    <span style="font-family:var(--mono);font-size:20px;font-weight:700;min-width:96px;text-align:right" id="budv">${S.rules.budget.val} min</span></div>
+  <div class="row" style="margin-top:8px">${[15,20,30,45,60,90].map(v=>`<button data-budset="${v}">${v} min</button>`).join('')}</div>
+  <div id="timesim" style="margin-top:16px"></div></div>
+  <div class="card"><h3>Rank spread: how consistent is each module across the five methods?</h3>
+  <p class="sub">Each dot is one method's rank for that module; the line runs from its best to its worst rank. A short line means every method agrees. Borda rewards that consistency, which is why the IDSS winner isn't always the module that wins the most methods.</p>
+  <div id="spread"></div></div>
+  <div class="card"><h3>🔮 What would it take for a module to become #1?</h3>
+  <p class="sub">Pick a module. For each criterion, the IDSS searches for the smallest change to that one value (other values unchanged) that makes this module the Borda winner. Rules still apply, so a module the rules send to smoke testing can never win.</p>
+  <div class="row"><label style="font-weight:600;font-size:14px">Module</label><select data-wwit id="wwitsel"></select></div>
+  <div id="wwit" style="margin-top:14px"></div></div>`;
 };
 function initLab(){lastWin={};
   RACE_KEYS.forEach(([k])=>{const box=document.getElementById('rows-'+k);if(!box)return;
@@ -642,6 +649,29 @@ function tornadoData(A){const I=idss(A);if(I.win===undefined)return null;const E
   return{win:I.win,rows:res};}
 function spearman(Va,Vb){const ra=ranks(Va),rb=ranks(Vb),n=ra.length;if(n<2)return 1;const d2=sum(ra.map((r,i)=>(r-rb[i])**2));return 1-6*d2/(n*(n*n-1));}
 function heatColor(v){const a=Math.max(0,Math.min(1,(v+1)/2));const h=a>=.5?170:28;const k=Math.abs(a-.5)*2;return `hsla(${h},70%,${48}%,${(0.08+0.55*k).toFixed(2)})`;}
+let wwitSel=null;
+function computeWith(x){const t=types(),w=usedW(),ac=ahpCrit(S.ahp);return{x,t,w,ac,saw:saw(x,w,t),wp:wp(x,w,t),topsis:topsis(x,w,t),ahp:ahpAlt(x,ac.w,t),pm:profileMatching(x)}}
+function wwitHTML(A,I,m){const n=names(),C=S.crit;
+  if(I.win===undefined)return '<div class="warnbox">No module is ranked right now.</div>';
+  if(!I.ev[m].ok)return `<div class="warnbox">${esc(n[m])} is sent to smoke testing by a rule, so it is not ranked and cannot become #1. Change the rule in the IDSS tab, or its data, first.</div>`;
+  if(m===I.win)return `<div class="note">${esc(n[m])} is already the IDSS #1 (${I.pts[m]} Borda points). Pick another module to see what it would need.</div>`;
+  const E=I.E,res=[];
+  C.forEach((c,j)=>{const col=A.x.map(r=>r[j]);const mx=Math.max(...col),mn=Math.min(...col);const allInt=col.every(v=>Number.isInteger(v));
+    const step=allInt?1:Math.max(0.1,+((mx-mn)/40).toFixed(2));const cur=A.x[m][j];const up=c.type==='benefit';
+    const u=(c.unit||'').toLowerCase();const hi=/1\s*[–-]\s*10/.test(u)?10:/1\s*[–-]\s*5/.test(u)?5:u.trim()==='%'?100:Infinity;const limit=up?Math.min(hi,Math.max(mx*2,cur+step*10)):step;let found=null;
+    for(let k=1;k<=400;k++){const v=up?cur+k*step:+(cur-k*step).toFixed(4);if(up?v>limit:v<limit-1e-9)break;
+      const x2=A.x.map(r=>r.slice());x2[m][j]=v;const A2=computeWith(x2);if(bordaWinner(A2,E)===m){found=v;break}}
+    res.push({j,cur,need:found,up})});
+  const ok=res.filter(r=>r.need!=null).sort((a,b)=>Math.abs(a.need-a.cur)/(Math.abs(a.cur)||1)-Math.abs(b.need-b.cur)/(Math.abs(b.cur)||1));
+  const no=res.filter(r=>r.need==null);
+  const fmtN=v=>Number.isInteger(v)?String(v):f(v,2);
+  return `<p class="sub" style="margin:0 0 10px">Current #1 is <b>${esc(n[I.win])}</b> (${I.pts[I.win]} pts); ${esc(n[m])} has ${I.pts[m]} pts. One change that would flip it:</p>
+  ${ok.length?table(['Criterion','Now','Needed','Change','Realistic?'],ok.map(r=>{const c=C[r.j];const d=r.need-r.cur;const pct=r.cur?Math.round(Math.abs(d)/Math.abs(r.cur)*100):null;
+    const real=pct==null?'—':pct<=25?'<span class="pill p-ok">small change</span>':pct<=75?'<span class="pill p-warn">moderate</span>':'<span class="pill p-bad">large</span>';
+    return[`<b>${c.code}</b> ${esc(c.name)} <small class="mut">(${esc(c.unit)})</small>`,fmtN(r.cur),`<b>${fmtN(r.need)}</b>`,`${d>0?'+':'−'}${fmtN(Math.abs(d))}${pct!=null?` (${d>0?'+':'−'}${pct}%)`:''}`,real]}),{left:[0,4]}):''}
+  ${no.length?`<p class="sub" style="margin:10px 0 0">No single change in a realistic range is enough on: ${no.map(r=>esc(C[r.j].name)).join(', ')}.</p>`:''}
+  ${ok.length?`<div class="note" style="margin-top:12px">Easiest path: ${esc(C[ok[0].j].name)} from ${fmtN(ok[0].cur)} to ${fmtN(ok[0].need)}. In QA terms: ${ok[0].up?'if this value grows that much':'if this value drops that much'}, ${esc(n[m])} should be the first module you retest.</div>`:''}`;
+}
 function updateLab(first){
   const A=computeAll(),I=idss(A),n=names();
   // slider labels
@@ -658,25 +688,50 @@ function updateLab(first){
     const w=order[0];const wEl=document.getElementById('win-'+k);if(wEl)wEl.innerHTML=ok(w)?`#1 <b>${esc(n[w])}</b>`:'';
     if(!first&&lastWin[k]!==undefined&&lastWin[k]!==w){const pnl=document.getElementById('race-'+k);pnl.classList.remove('flash');void pnl.offsetWidth;pnl.classList.add('flash')}
     lastWin[k]=w});
-  // tornado
-  const T=tornadoData(A),tb=document.getElementById('tornado');
-  if(tb){if(!T){tb.innerHTML='<div class="warnbox">No module is ranked, so there is no winner to test.</div>'}else{
-    const maxL=100,maxR=200;
-    tb.innerHTML=`<p class="sub" style="margin:0 0 10px">Current IDSS winner: <b>${esc(n[T.win])}</b></p><div class="torn">
-    <div class="taxis"><span></span><span>← lower weight (−100%)</span><span>raise weight (+200%) →</span></div>
-    ${T.rows.map(r=>{const c=S.crit[r.j];
-      const L=r.zero?`<span class="tlab">weight is 0</span>`:r.down!=null?`<span class="tlab">−${r.down}% → ${esc(n[r.downTo])}</span><div class="tbar" style="width:${r.down/maxL*100}%"></div>`:`<span class="tlab">stable</span><div class="tbar none" style="width:100%"></div>`;
-      const R=r.zero?'':r.up!=null?`<div class="tbar" style="width:${r.up/maxR*100}%"></div><span class="tlab">+${r.up}% → ${esc(n[r.upTo])}</span>`:`<div class="tbar none" style="width:100%"></div><span class="tlab">stable</span>`;
-      return `<div class="trow"><div class="tl"><b>${c.code}</b> ${esc(c.name)}</div><div class="tside l">${L}</div><div class="tside r">${R}</div></div>`}).join('')}</div>
-    ${(()=>{const s=T.rows.find(r=>r.down!=null||r.up!=null);if(!s)return `<p class="sub" style="margin:12px 0 0">No single weight change in this range flips the winner: the recommendation is robust.</p>`;
-      const useUp=s.up!=null&&(s.down==null||s.up<=s.down);return `<p class="sub" style="margin:12px 0 0">Most sensitive: <b>${esc(S.crit[s.j].name)}</b>. ${useUp?`Raising it by ${s.up}%`:`Lowering it by ${s.down}%`} hands #1 to <b>${esc(n[useUp?s.upTo:s.downTo])}</b>.</p>`})()}`}}
-  // correlation
-  const cb=document.getElementById('corr');
-  if(cb){const M=METHODS;const R=M.map(([a])=>M.map(([b])=>spearman(A[a].V,A[b].V)));
-    let best=null,worst=null;M.forEach((_,i)=>M.forEach((_,j)=>{if(j<=i)return;const v=R[i][j];if(!best||v>best.v)best={i,j,v};if(!worst||v<worst.v)worst={i,j,v}}));
-    cb.innerHTML=`<div class="tw"><table class="heat"><thead><tr><th class="l"></th>${M.map(([,l])=>`<th style="text-align:center">${l}</th>`).join('')}</tr></thead><tbody>
-    ${M.map(([,l],i)=>`<tr><td><b>${l}</b></td>${M.map((_,j)=>`<td class="hc" style="background:${heatColor(R[i][j])}">${f(R[i][j],2)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-    <p class="sub" style="margin:12px 0 0">Most similar: <b>${M[best.i][1]}</b> and <b>${M[best.j][1]}</b> (ρ = ${f(best.v,2)}). Most different: <b>${M[worst.i][1]}</b> and <b>${M[worst.j][1]}</b> (ρ = ${f(worst.v,2)})${worst.v<0.5?', so they really answer different questions':''}.</p>`}
+  // time simulator
+  const ts=document.getElementById('timesim');
+  if(ts){const bv=document.getElementById('budv');if(bv)bv.textContent=`${S.rules.budget.val} min`;const bud=S.rules.budget.on?S.rules.budget.val:Infinity;
+    const inS=I.suite.filter(x=>x.inS),outS=I.suite.filter(x=>!x.inS),excl=A.x.map((_,i)=>i).filter(i=>!I.ev[i].ok);
+    const allT=sum(I.suite.map(x=>x.t)),scale=Math.max(120,allT,I.cum,Number.isFinite(bud)?bud:0);
+    const pal=['#0f766e','#2a9d8f','#5fb3a6','#e9a03b','#c8553d','#6d597a','#457b9d','#8ab17d','#b56576','#3d405b'];
+    ts.innerHTML=`<div style="position:relative;height:46px;border:1px solid var(--line);border-radius:10px;background:var(--head);overflow:hidden">
+      ${(()=>{let x=0;return inS.map((m,k)=>{const w=m.t/scale*100;const h=`<div title="${esc(n[m.i])}: ${m.t} min" style="position:absolute;left:${x}%;width:${w}%;top:0;bottom:0;background:${pal[k%pal.length]};border-right:2px solid var(--card);transition:all 450ms cubic-bezier(.2,.8,.2,1);display:flex;align-items:center;justify-content:center;color:#fff;font-size:11.5px;font-weight:700;overflow:hidden;white-space:nowrap">${w>6?esc(n[m.i].split(' ')[0]):''}</div>`;x+=w;return h}).join('')})()}
+      ${Number.isFinite(bud)?`<div style="position:absolute;top:-2px;bottom:-2px;left:calc(${Math.min(100,bud/scale*100)}% - 1px);width:3px;background:var(--bad)"></div><div style="position:absolute;top:2px;left:calc(${Math.min(100,bud/scale*100)}% + 6px);font-size:11px;font-weight:700;color:var(--bad)">limit ${bud}</div>`:''}
+    </div>
+    <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:4px"><span>0</span><span>${Math.round(scale/2)} min</span><span>${scale} min</span></div>
+    <div class="kpis" style="margin-top:14px">
+      <div class="kpi"><div class="k">Modules tested now</div><div class="v">${inS.length} / ${A.x.length}</div><div class="s">${I.cum} min used</div></div>
+      <div class="kpi"><div class="k">Mandatory modules need</div><div class="v">${I.mustTime} min</div><div class="s">${Number.isFinite(bud)&&bud<I.mustTime?`<span style="color:var(--bad)">${I.mustTime-bud} min over the limit</span>`:'always run first'}</div></div>
+      <div class="kpi"><div class="k">Time to test everything ranked</div><div class="v">${allT} min</div><div class="s">${Number.isFinite(bud)&&bud>=allT?'everything fits':`${Math.max(0,allT-(Number.isFinite(bud)?bud:0))} min short`}</div></div>
+    </div>
+    <div class="grid2" style="margin-top:14px;gap:14px">
+      <div><div style="font-weight:700;font-size:14px;margin-bottom:6px">✅ Test now, in this order</div>${inS.length?`<ol style="margin:0;padding-left:20px;font-size:14px;line-height:1.7">${inS.map((m,k)=>`<li><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${pal[k%pal.length]};margin-right:6px"></span>${esc(n[m.i])} <small class="mut">${m.t} min · ${m.must?'mandatory':'Borda #'+(I.final.indexOf(m.i)+1)}</small></li>`).join('')}</ol>`:'<small class="mut">Nothing fits.</small>'}</div>
+      <div><div style="font-weight:700;font-size:14px;margin-bottom:6px">🌙 Move to the nightly run</div>${outS.length?`<ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.7">${outS.map(m=>`<li>${esc(n[m.i])} <small class="mut">${m.t} min · Borda #${I.final.indexOf(m.i)+1}</small></li>`).join('')}</ul>`:'<small class="mut">Nothing, everything ranked fits.</small>'}
+        ${excl.length?`<div style="font-weight:700;font-size:14px;margin:10px 0 6px">💨 Smoke test only (rule)</div><ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.7">${excl.map(i=>`<li>${esc(n[i])}</li>`).join('')}</ul>`:''}</div>
+    </div>`}
+  // rank spread
+  const sp=document.getElementById('spread');
+  if(sp){const N=A.x.length;const RK={};METHODS.forEach(([k])=>RK[k]=ranks(A[k].V));const ML={saw:'S',wp:'W',topsis:'T',ahp:'A',pm:'P'};const MC={saw:'#0f766e',wp:'#e9a03b',topsis:'#c8553d',ahp:'#457b9d',pm:'#6d597a'};
+    const rowsD=A.x.map((_,i)=>{const r=METHODS.map(([k])=>RK[k][i]);return{i,r,min:Math.min(...r),max:Math.max(...r),avg:avg(r)}}).sort((a,b)=>a.avg-b.avg||a.max-b.max);
+    const pos=r=>N>1?(r-1)/(N-1)*100:0;
+    sp.innerHTML=`<div style="display:grid;grid-template-columns:190px 1fr 110px;gap:4px 14px;align-items:center">
+      <div></div><div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:11.5px;color:var(--muted);margin:0 32px">${Array.from({length:N},(_,k)=>`<span>#${k+1}</span>`).join('')}</div><div style="font-size:11.5px;color:var(--muted)">spread</div>
+      ${rowsD.map(d=>{const groups={};METHODS.forEach(([k],mi)=>{(groups[d.r[mi]]=groups[d.r[mi]]||[]).push(k)});
+        return `<div style="font-size:13.5px;${d.i===I.win?'font-weight:700':''}">${esc(n[d.i])}${d.i===I.win?' <span class="pill p-ok">IDSS #1</span>':''}</div>
+        <div style="position:relative;height:40px;margin:0 40px"><div style="position:absolute;left:0;right:0;top:19px;height:2px;background:var(--line)"></div>
+          <div style="position:absolute;top:16px;height:8px;border-radius:4px;background:var(--acc-soft);left:${pos(d.min)}%;width:${pos(d.max)-pos(d.min)}%"></div>
+          ${Object.entries(groups).map(([r,ks])=>ks.map((k,q)=>`<div title="${METHODS.find(m=>m[0]===k)[1]}: #${r}" style="position:absolute;left:calc(${pos(+r)}% - 11px + ${(q-(ks.length-1)/2)*16}px);top:8px;width:22px;height:22px;border-radius:50%;background:${MC[k]};color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;border:2px solid var(--card)">${ML[k]}</div>`).join('')).join('')}
+        </div>
+        <div style="font-size:12.5px">${d.max-d.min===0?'<b style="color:var(--good)">all agree</b>':d.max-d.min<=1?`<b style="color:var(--good)">within 1 rank</b>`:d.max-d.min<=2?`${d.max-d.min} ranks`:`<b style="color:var(--warn)">${d.max-d.min} ranks</b>`}<br><small class="mut">#${d.min}–#${d.max}</small></div>`}).join('')}
+    </div>
+    <div class="row" style="margin-top:10px;gap:14px;font-size:12.5px">${METHODS.map(([k,l])=>`<span><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${MC[k]};vertical-align:-1px;margin-right:4px"></span>${ML[k]} = ${l}</span>`).join('')}</div>
+    ${(()=>{const topHalf=rowsD.filter(d=>d.avg<=(N+1)/2);const c=[...(topHalf.length?topHalf:rowsD)].sort((a,b)=>(a.max-a.min)-(b.max-b.min)||a.avg-b.avg)[0],v=[...rowsD].sort((a,b)=>(b.max-b.min)-(a.max-a.min))[0];
+      return `<p class="sub" style="margin:12px 0 0">Most consistent among the top half: <b>${esc(n[c.i])}</b> (#${c.min}–#${c.max}). Most method-dependent: <b>${esc(n[v.i])}</b> (#${v.min}–#${v.max}), so whether it gets priority depends on which definition of “best” you choose.</p>`})()}`}
+  // what would it take
+  const wsel=document.getElementById('wwitsel'),wb=document.getElementById('wwit');
+  if(wsel&&wb){let m=S.alts.findIndex(a=>a.src&&a.src===wwitSel);if(m<0){m=I.final[1]!==undefined?I.final[1]:(I.win===0?1:0);wwitSel=S.alts[m]&&S.alts[m].src}
+    wsel.innerHTML=S.alts.map((a,i)=>`<option value="${i}" ${i===m?'selected':''}>${esc(a.name)}</option>`).join('');
+    wb.innerHTML=wwitHTML(A,I,m)}
   if(first)typesetMath();
 }
 let labRAF=0;function scheduleLab(){if(labRAF)return;labRAF=requestAnimationFrame(()=>{labRAF=0;inProj(()=>updateLab(false))})}
@@ -701,6 +756,7 @@ view.addEventListener('input',e=>{const d=e.target.dataset;
   else if(d.cname!==undefined){S.crit[+d.cname].name=e.target.value}
   else if(d.cw!==undefined){S.crit[+d.cw].w=+e.target.value||0;softRefresh()}
   else if(d.slw!==undefined){S.crit[pj(+d.slw)].w=+e.target.value||0;scheduleLab()}
+  else if(d.bud!==undefined){S.rules.budget.val=+e.target.value||0;S.rules.budget.on=true;scheduleLab()}
   else if(d.cunit!==undefined){S.crit[+d.cunit].unit=e.target.value}
 });
 view.addEventListener('change',e=>{const d=e.target.dataset;let re=true;
@@ -711,6 +767,7 @@ view.addEventListener('change',e=>{const d=e.target.dataset;let re=true;
   else if(d.cname!==undefined||d.cunit!==undefined){}
   else if(d.cf!==undefined)S.pm.cf[pj(+d.cf)]=e.target.checked;
   else if(d.cfp!==undefined)S.pm.cfPct=Math.min(100,Math.max(0,+e.target.value||0));
+  else if(d.wwit!==undefined){wwitSel=lastProj&&lastProj.alts[+e.target.value]?lastProj.alts[+e.target.value].src:null;inProj(()=>updateLab(false));re=false}
   else if(d.aon!==undefined||d.con!==undefined){const isA=d.aon!==undefined;const list=isA?S.alts:S.crit;const idx=+(isA?d.aon:d.con);
     if(!e.target.checked&&list.filter(x=>x.on!==false).length<=2){e.target.checked=true;alert2(`Keep at least 2 ${isA?'modules':'criteria'} ticked.`);re=false}else{list[idx].on=e.target.checked}}
   else if(d.ron)S.rules[d.ron].on=e.target.checked;
@@ -724,6 +781,7 @@ view.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)retur
   else if(d.del!==undefined){if(S.alts.length<=2)return;S.alts.splice(+d.del,1);render()}
   else if(d.act==='add'){S.alts.push({name:'Module '+(S.alts.length+1),v:S.crit.map((c,j)=>[5,8,2,60,8][j]??5)});render()}
   else if(d.act==='addcrit'){addCrit();render()}
+  else if(d.budset!==undefined){S.rules.budget.val=+d.budset;S.rules.budget.on=true;const r=document.querySelector('input[data-bud]');if(r)r.value=d.budset;inProj(()=>updateLab(false))}
   else if(d.act&&d.act.startsWith('w-')){const D=defaults().crit;S.crit.forEach((c,j)=>{c.w=d.act==='w-default'?(D[j]?D[j].w:10):d.act==='w-equal'?20:d.act==='w-impact'?(j===0?60:0):(j===2?60:0)});
     inProj(()=>{document.querySelectorAll('input[data-slw]').forEach(el=>{el.value=S.crit[+el.dataset.slw].w});updateLab(false)})}
   else if(d.delcrit!==undefined){delCrit(+d.delcrit);render()}
