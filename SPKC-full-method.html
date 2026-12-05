@@ -335,24 +335,7 @@ case(A){
     </div>
   </div>
 
-  <div class="card">
-    <h3>Why do the methods pick different winners?</h3>
-    <p class="sub">This explanation applies to the <b>default data</b> (press "Restore default data" if you have changed it). Each module was given a deliberately different "character", and each method treats that character differently.</p>
-    ${table(['Module','Data character'],[
-      ['Checkout & Payment','Highest Business Impact (10) and Change Frequency (22), but its tests are the <b>slowest</b> (32 minutes) and coverage is already high (70%).'],
-      ['Refund','<b>Most bugs</b> (12, while the most stable module has only 1). Its other values are moderate, and none of them is the worst.'],
-      ['Notification Webhook','Nothing stands out, but its tests are <b>very fast</b> (2 minutes, 16× faster than Checkout) and coverage is low (40%).'],
-      ['Payout','<b>Exactly matches</b> the high-risk target profile on every criterion.'],
-    ],{left:[1]})}
-    <div class="tw" style="margin-top:14px"><table><thead><tr><th class="l">Method</th><th class="l">Winner</th><th class="l">Why</th></tr></thead><tbody>
-      <tr><td><b>SAW</b></td><td class="l">Checkout</td><td class="l" style="white-space:normal">Linear sum: each criterion can contribute at most its own weight. Checkout's lead on Business Impact (weight 0.30) is worth +0.15 over Webhook, while its slow tests only cost it about 0.09 because C5 has a small weight (0.10). A big lead on a heavily weighted criterion is hard to catch up with.</td></tr>
-      <tr><td><b>WP</b></td><td class="l">Webhook</td><td class="l" style="white-space:normal">Multiplying with weights as exponents means <b>ratios</b> count, not differences. Impact 10 vs 5 only becomes a factor of 2<sup>0.3</sup> ≈ 1.23×, because an exponent &lt; 1 dampens large leads. Meanwhile 32 vs 2 minutes (a 16× ratio) becomes 16<sup>0.1</sup> ≈ 1.32× in Webhook's favor. WP prefers balanced modules and punishes extreme ratios.</td></tr>
-      <tr><td><b>TOPSIS</b></td><td class="l">Refund</td><td class="l" style="white-space:normal">Euclidean distance <b>squares</b> the gaps, so a single extreme advantage dominates. Refund is very far from the negative ideal on Bug History (12 vs 1), which makes up about 77% of Refund's D⁻². Checkout has the worst value on execution time, so on that criterion its distance to the negative ideal is 0 and its distance to the positive ideal is large.</td></tr>
-      <tr><td><b>AHP</b></td><td class="l">Checkout</td><td class="l" style="white-space:normal">The QA lead's pairwise comparisons put more weight on Business Impact (0.416 vs 0.30 manual) and very little on execution time (0.062), so the highest-impact module benefits even more.</td></tr>
-      <tr><td><b>Profile Matching</b></td><td class="l">Payout</td><td class="l" style="white-space:normal">PM doesn't look for the "biggest value" but for the <b>best fit to the target profile</b>. Payout has a GAP of 0 on every criterion (score 5.0). Checkout exceeds the target on change frequency and bugs (+1) and falls short on coverage and time (−2), so its score drops.</td></tr>
-      <tr><td><b>IDSS</b></td><td class="l">Checkout</td><td class="l" style="white-space:normal">Borda combines all five methods. Checkout doesn't always win, but it is always in the top 2, so it collects the most points. Its stability is only about 60% because Webhook and Refund can overtake it when weights shift, which is exactly why IDSS reports a sensitivity analysis.</td></tr>
-    </tbody></table></div>
-  </div>
+  <div class="card" id="whybox">${whyCard(A)}</div>
 `;
 },
 /* ---------- SAW ---------- */
@@ -526,6 +509,60 @@ idss(A){const I=idss(A),n=names(),C=S.crit,R=S.rules;
 }
 };
 
+/* ================= DYNAMIC EXPLANATION ================= */
+function whyCard(A){
+  const n=names(),C=S.crit,m=C.length,X=A.x,t=A.t;
+  const top2=V=>{const o=V.map((_,i)=>i).sort((a,b)=>V[b]-V[a]);return[o[0],o[1]]};
+  const B=s=>`<b>${esc(s)}</b>`, cn=j=>esc(C[j].name), val=(i,j)=>`${X[i][j]}${C[j].unit&&!/score/i.test(C[j].unit)?' '+esc(C[j].unit.replace(/\s*\/.*/,'')):''}`;
+  const sgn=v=>(v>=0?'+':'−')+f(Math.abs(v),3);
+  // character of a module: where it is best / worst among all modules (by SAW-normalized value)
+  const Rs=A.saw.R;
+  const best=i=>C.map((_,j)=>j).filter(j=>Rs[i][j]>=Math.max(...Rs.map(r=>r[j]))-1e-12);
+  const worst=i=>C.map((_,j)=>j).filter(j=>Rs[i][j]<=Math.min(...Rs.map(r=>r[j]))+1e-12);
+  const character=i=>{const b=best(i),w=worst(i);
+    const parts=[];
+    if(b.length)parts.push(`Best of all modules on ${b.map(j=>`${cn(j)} (${val(i,j)})`).join(', ')}`);
+    if(w.length)parts.push(`worst on ${w.map(j=>`${cn(j)} (${val(i,j)})`).join(', ')}`);
+    if(!w.length)parts.push('not the worst on any criterion');
+    if(!b.length){const j=Rs[i].indexOf(Math.max(...Rs[i]));parts.unshift(`Strongest relative value: ${cn(j)} (${val(i,j)})`)}
+    return parts.join('; ')+'.';};
+  const rows=[];
+  // SAW
+  {const [w,r]=top2(A.saw.V);const d=C.map((_,j)=>A.w[j]*(Rs[w][j]-Rs[r][j]));
+   const gj=d.indexOf(Math.max(...d)),lj=d.indexOf(Math.min(...d));
+   rows.push(['SAW',w,r,`Linear weighted sum, so each criterion adds at most its weight. ${B(n[w])} beats ${esc(n[r])} by ${f(A.saw.V[w]-A.saw.V[r],3)}: its biggest gain is ${cn(gj)} (${sgn(d[gj])}, weight ${f(A.w[gj],2)})${d[lj]<0?`, which outweighs its biggest loss on ${cn(lj)} (${sgn(d[lj])}, weight ${f(A.w[lj],2)})`:', and it loses on no criterion'}.`]);}
+  // WP
+  {const [w,r]=top2(A.wp.V);const e=A.wp.e;const fac=C.map((_,j)=>Math.pow(Math.max(X[w][j],EPS)/Math.max(X[r][j],EPS),e[j]));
+   const gj=fac.indexOf(Math.max(...fac)),lj=fac.indexOf(Math.min(...fac));const tot=fac.reduce((a,b)=>a*b,1);
+   rows.push(['WP',w,r,`Product of ratios with weights as exponents, so a big lead is dampened and an extreme ratio matters. Against ${esc(n[r])}, ${B(n[w])} gains ×${f(fac[gj],2)} from ${cn(gj)} (${X[w][gj]} vs ${X[r][gj]})${fac[lj]<1?` and loses ×${f(fac[lj],2)} on ${cn(lj)} (${X[w][lj]} vs ${X[r][lj]})`:''}; overall ×${f(tot,3)}${tot<1.02?', a very narrow win':''}.`]);}
+  // TOPSIS
+  {const [w,r]=top2(A.topsis.V);const T2=A.topsis;
+   const dm=C.map((_,j)=>(T2.Y[w][j]-T2.Am[j])**2),dms=sum(dm)||1,mj=dm.indexOf(Math.max(...dm));
+   const dp=C.map((_,j)=>(T2.Y[r][j]-T2.Ap[j])**2),dps=sum(dp)||1,pj=dp.indexOf(Math.max(...dp));
+   rows.push(['TOPSIS',w,r,`Euclidean distance squares the gaps, so one extreme strength dominates. ${B(n[w])} is far from the worst case mainly because of ${cn(mj)} (${val(w,mj)}), about ${Math.round(dm[mj]/dms*100)}% of its D⁻². ${esc(n[r])} is pushed away from the ideal mostly by ${cn(pj)} (${val(r,pj)}), about ${Math.round(dp[pj]/dps*100)}% of its D⁺².`]);}
+  // AHP
+  {const [w,r]=top2(A.ahp.V);const aw=A.ac.w,mw=manualW();const diff=aw.map((x,j)=>x-mw[j]);
+   const uj=diff.indexOf(Math.max(...diff)),dj=diff.indexOf(Math.min(...diff));
+   const d=C.map((_,j)=>aw[j]*(A.ahp.P[w][j]-A.ahp.P[r][j])),gj=d.indexOf(Math.max(...d));
+   rows.push(['AHP',w,r,`Weights come from the pairwise judgments (CR ${f(A.ac.CR,3)}${A.ac.CR<=0.1?', consistent':', inconsistent'}). They raise ${cn(uj)} to ${f(aw[uj],3)} (manual ${f(mw[uj],3)}) and lower ${cn(dj)} to ${f(aw[dj],3)} (manual ${f(mw[dj],3)}). ${B(n[w])}'s biggest edge over ${esc(n[r])} comes from ${cn(gj)}.`]);}
+  // PM
+  {const [w,r]=top2(A.pm.V);const G=A.pm.G;const gtxt=i=>{const off=C.map((_,j)=>j).filter(j=>G[i][j]!==0);return off.length?off.map(j=>`${cn(j)} ${G[i][j]>0?'+':'−'}${Math.abs(G[i][j])}`).join(', '):'none'};
+   const z=i=>G[i].filter(g=>g===0).length;
+   rows.push(['Profile Matching',w,r,`Scores the fit to the target profile, not the size of the values. ${B(n[w])} has GAP 0 on ${z(w)} of ${m} criteria (off-target: ${gtxt(w)}), total ${f(A.pm.V[w],3)}. ${esc(n[r])} matches ${z(r)} of ${m} (off-target: ${gtxt(r)}), total ${f(A.pm.V[r],3)}.`]);}
+  // IDSS
+  const I=idss(A);
+  if(I.win!==undefined){const top2c=METHODS.filter(([k])=>I.rk[k][I.win]<=2).length;
+    rows.push(['IDSS consensus',I.win,I.final[1],`Borda adds up the five rankings (after the expert rules). ${B(n[I.win])} is in the top 2 in ${top2c} of 5 methods and wins ${I.agree.length}, for ${I.pts[I.win]} points${I.final[1]!==undefined?` vs ${I.pts[I.final[1]]} for ${esc(n[I.final[1]])}`:''}. It stays #1 in ${Math.round(I.stab*100)}% of the weight-shift scenarios.`]);}
+  const winners=[...new Set(rows.slice(0,5).map(r=>r[1]))];
+  const headline=winners.length===1?`All five methods agree on ${B(n[winners[0]])}.`:`${winners.length} different winners from 5 methods: ${winners.map(i=>B(n[i])).join(', ')}.`;
+  return `<h3>Why do the methods pick different winners?</h3>
+    <p class="sub">This explanation is generated from the current data and weights, so it updates as you edit. ${headline}</p>
+    ${table(['Winner','Data character (compared with all modules)'],winners.map(i=>[`${code(i)} ${esc(n[i])}`,character(i)]),{left:[1]})}
+    <div class="tw" style="margin-top:14px"><table><thead><tr><th class="l">Method</th><th class="l">Winner</th><th class="l">Runner-up</th><th class="l">Why</th></tr></thead><tbody>
+    ${rows.map(([mname,w,r,why])=>`<tr><td><b>${mname}</b></td><td class="l">${esc(n[w]??'—')}</td><td class="l">${r!==undefined?esc(n[r]):'—'}</td><td class="l" style="white-space:normal;min-width:420px">${why}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
 function quick(A){
   const n=names();
   return '<div class="mini">'+[...METHODS.map(([k,l])=>[k,l,A[k].V])].map(([k,l,V])=>{const i=V.indexOf(Math.max(...V));return `<a href="#${k}"><div class="m">${l}</div><div class="w">${esc(n[i]??'-')}</div><div class="sc">score ${f(V[i],k==='pm'?3:4)}</div></a>`}).join('')+
@@ -534,7 +571,7 @@ function quick(A){
 function valWarn(){const bad=[];S.alts.forEach((a,i)=>a.v.forEach((v,j)=>{if(!(+v>0))bad.push(`${code(i)}-${S.crit[j].code}`)}));
   return bad.length?`<div class="warnbox">Values ≤ 0 or empty at: ${bad.join(', ')}. WP and cost criteria will use a value close to 0, so results may look odd.</div>`:''}
 
-function softRefresh(){const A=computeAll();const q=document.getElementById('quick');if(q)q.innerHTML=quick(A);const w=manualW();w.forEach((x,j)=>{const e=document.getElementById('wn'+j);if(e)e.textContent=f(x,3)});const vw=document.getElementById('valwarn');if(vw)vw.innerHTML=valWarn();}
+function softRefresh(){const A=computeAll();const q=document.getElementById('quick');if(q)q.innerHTML=quick(A);const wb=document.getElementById('whybox');if(wb)wb.innerHTML=whyCard(A);const w=manualW();w.forEach((x,j)=>{const e=document.getElementById('wn'+j);if(e)e.textContent=f(x,3)});const vw=document.getElementById('valwarn');if(vw)vw.innerHTML=valWarn();}
 
 /* ================= EVENTS ================= */
 const view=document.getElementById('view');
